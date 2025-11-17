@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { Plus, Search, User, Phone, MapPin, FileText } from 'lucide-react';
+import { Plus, Search, User, Phone, MapPin, FileText, Upload, Download } from 'lucide-react';
 import { useDatabase } from '../../contexts/DatabaseContext';
+import Papa from 'papaparse';
 import CustomerForm from './CustomerForm';
 
 function CustomerList() {
-  const { customers, quotations } = useDatabase();
+  const { customers, quotations, deleteCustomer, importCustomers } = useDatabase();
   const [searchTerm, setSearchTerm] = useState('');
   const [showCustomerForm, setShowCustomerForm] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [isImporting, setIsImporting] = useState(false);
 
   const filteredCustomers = customers.filter(customer =>
     customer.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -43,24 +45,115 @@ function CustomerList() {
     setSelectedCustomer(null);
   };
 
+  const handleDeleteCustomer = async (customerId, e) => {
+    e.stopPropagation();
+    if (window.confirm('Are you sure you want to delete this customer?')) {
+      try {
+        await deleteCustomer(customerId);
+      } catch (error) {
+        alert('Error deleting customer: ' + error.message);
+      }
+    }
+  };
+
+  const handleImportCSV = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    setIsImporting(true);
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (results) => {
+        try {
+          const customersData = results.data.map(row => ({
+            name: row.name || row.Name || '',
+            phone: row.phone || row.Phone || '',
+            email: row.email || row.Email || '',
+            address: row.address || row.Address || '',
+            gst: row.gst || row.GST || '',
+            city: row.city || row.City || '',
+            state: row.state || row.State || ''
+          })).filter(c => c.name); // Filter out empty rows
+
+          if (customersData.length === 0) {
+            alert('No valid customer data found in CSV');
+            setIsImporting(false);
+            return;
+          }
+
+          await importCustomers(customersData);
+          alert(`Successfully imported ${customersData.length} customers`);
+          event.target.value = '';
+        } catch (error) {
+          alert('Error importing customers: ' + error.message);
+        } finally {
+          setIsImporting(false);
+        }
+      },
+      error: (error) => {
+        alert('Error parsing CSV: ' + error.message);
+        setIsImporting(false);
+      }
+    });
+  };
+
+  const handleExportCSV = () => {
+    const csv = Papa.unparse(customers.map(c => ({
+      name: c.name,
+      phone: c.phone,
+      email: c.email || '',
+      address: c.address || '',
+      gst: c.gst || '',
+      city: c.city || '',
+      state: c.state || ''
+    })));
+
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `customers_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+  };
+
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-gray-800">Customer Management</h2>
           <p className="text-gray-600">Manage your customer database and information</p>
         </div>
-        <button
-          onClick={handleNewCustomer}
-          className="btn-primary flex items-center space-x-2"
-        >
-          <Plus size={20} />
-          <span>Add Customer</span>
-        </button>
+        <div className="flex items-center space-x-3">
+          <label className="btn-secondary flex items-center space-x-2 cursor-pointer">
+            <Upload size={20} />
+            <span>Import CSV</span>
+            <input
+              type="file"
+              accept=".csv"
+              onChange={handleImportCSV}
+              disabled={isImporting}
+              className="hidden"
+            />
+          </label>
+          <button
+            onClick={handleExportCSV}
+            disabled={customers.length === 0}
+            className="btn-secondary flex items-center space-x-2"
+          >
+            <Download size={20} />
+            <span>Export CSV</span>
+          </button>
+          <button
+            onClick={handleNewCustomer}
+            className="btn-primary flex items-center space-x-2"
+          >
+            <Plus size={20} />
+            <span>Add Customer</span>
+          </button>
+        </div>
       </div>
 
-      {/* Search */}
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-2.5 text-gray-400" size={20} />
         <input
@@ -72,12 +165,11 @@ function CustomerList() {
         />
       </div>
 
-      {/* Customers Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filteredCustomers.map((customer) => (
           <div
             key={customer.id}
-            className="card-hover fade-in"
+            className="card-hover fade-in cursor-pointer"
             onClick={() => handleEditCustomer(customer)}
           >
             <div className="flex items-start justify-between mb-4">
@@ -120,6 +212,15 @@ function CustomerList() {
                 </p>
               </div>
             </div>
+
+            <div className="mt-4 pt-4 border-t border-gray-100">
+              <button
+                onClick={(e) => handleDeleteCustomer(customer.id, e)}
+                className="text-red-600 hover:text-red-700 text-sm font-medium"
+              >
+                Delete
+              </button>
+            </div>
           </div>
         ))}
       </div>
@@ -131,12 +232,11 @@ function CustomerList() {
             {searchTerm ? 'No customers found' : 'No customers yet'}
           </p>
           <p className="text-gray-400">
-            {searchTerm ? 'Try changing your search terms' : 'Start by adding your first customer'}
+            {searchTerm ? 'Try changing your search terms' : 'Start by adding your first customer or import from CSV'}
           </p>
         </div>
       )}
 
-      {/* Customer Form Modal */}
       {showCustomerForm && (
         <CustomerForm
           customer={selectedCustomer}

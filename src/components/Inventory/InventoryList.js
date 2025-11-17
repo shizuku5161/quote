@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
-import { Plus, Search, AlertTriangle, Package, TrendingUp, History } from 'lucide-react';
+import { Plus, Search, AlertTriangle, Package, TrendingUp, History, Upload, Download, Trash2 } from 'lucide-react';
 import { useDatabase } from '../../contexts/DatabaseContext';
+import Papa from 'papaparse';
 import StockInModal from './StockInModal';
 
 function InventoryList() {
-  const { inventory, saveInventoryItem } = useDatabase();
+  const { inventory, saveInventoryItem, deleteInventoryItem, importInventory } = useDatabase();
   const [searchTerm, setSearchTerm] = useState('');
   const [showStockInModal, setShowStockInModal] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
+  const [isImporting, setIsImporting] = useState(false);
 
   const filteredInventory = inventory.filter(item =>
     item.name.toLowerCase().includes(searchTerm.toLowerCase())
@@ -56,24 +58,115 @@ function InventoryList() {
     return (oldTotalValue + newValue) / newTotalQty;
   };
 
+  const handleDeleteItem = async (itemId, e) => {
+    e.stopPropagation();
+    if (window.confirm('Are you sure you want to delete this inventory item?')) {
+      try {
+        await deleteInventoryItem(itemId);
+      } catch (error) {
+        alert('Error deleting item: ' + error.message);
+      }
+    }
+  };
+
+  const handleImportCSV = async (event) => {
+    const file = event.target.files[0];
+    if (!file) return;
+
+    setIsImporting(true);
+    Papa.parse(file, {
+      header: true,
+      skipEmptyLines: true,
+      complete: async (results) => {
+        try {
+          const inventoryData = results.data.map(row => ({
+            name: row.name || row.Name || '',
+            unit: row.unit || row.Unit || 'pcs',
+            totalQty: parseFloat(row.totalQty || row.qty || row.Qty || 0),
+            avgRate: parseFloat(row.avgRate || row.rate || row.Rate || 0),
+            lastPurchaseRate: parseFloat(row.lastPurchaseRate || row.lastRate || 0),
+            description: row.description || row.Description || '',
+            supplier: row.supplier || row.Supplier || ''
+          })).filter(c => c.name && c.totalQty > 0);
+
+          if (inventoryData.length === 0) {
+            alert('No valid inventory data found in CSV');
+            setIsImporting(false);
+            return;
+          }
+
+          await importInventory(inventoryData);
+          alert(`Successfully imported ${inventoryData.length} inventory items`);
+          event.target.value = '';
+        } catch (error) {
+          alert('Error importing inventory: ' + error.message);
+        } finally {
+          setIsImporting(false);
+        }
+      },
+      error: (error) => {
+        alert('Error parsing CSV: ' + error.message);
+        setIsImporting(false);
+      }
+    });
+  };
+
+  const handleExportCSV = () => {
+    const csv = Papa.unparse(inventory.map(item => ({
+      name: item.name,
+      unit: item.unit || 'pcs',
+      totalQty: item.totalQty || 0,
+      avgRate: item.avgRate?.toFixed(2) || '0.00',
+      lastPurchaseRate: item.lastPurchaseRate?.toFixed(2) || '0.00',
+      description: item.description || '',
+      supplier: item.supplier || ''
+    })));
+
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `inventory_${new Date().toISOString().split('T')[0]}.csv`;
+    a.click();
+  };
+
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-2xl font-bold text-gray-800">Inventory Management</h2>
           <p className="text-gray-600">Manage your stock and track inventory levels</p>
         </div>
-        <button
-          onClick={() => setShowStockInModal(true)}
-          className="btn-primary flex items-center space-x-2"
-        >
-          <Plus size={20} />
-          <span>Add Stock</span>
-        </button>
+        <div className="flex items-center space-x-3">
+          <label className="btn-secondary flex items-center space-x-2 cursor-pointer">
+            <Upload size={20} />
+            <span>Import CSV</span>
+            <input
+              type="file"
+              accept=".csv"
+              onChange={handleImportCSV}
+              disabled={isImporting}
+              className="hidden"
+            />
+          </label>
+          <button
+            onClick={handleExportCSV}
+            disabled={inventory.length === 0}
+            className="btn-secondary flex items-center space-x-2"
+          >
+            <Download size={20} />
+            <span>Export CSV</span>
+          </button>
+          <button
+            onClick={() => setShowStockInModal(true)}
+            className="btn-primary flex items-center space-x-2"
+          >
+            <Plus size={20} />
+            <span>Add Stock</span>
+          </button>
+        </div>
       </div>
 
-      {/* Search and Stats */}
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <div className="lg:col-span-3">
           <div className="relative">
@@ -93,7 +186,7 @@ function InventoryList() {
             <AlertTriangle className="text-orange-600" size={24} />
             <div>
               <p className="text-orange-800 font-semibold">
-                {lowStockItems.length} Low Stock Items
+                {lowStockItems.length} Low Stock
               </p>
               <p className="text-orange-600 text-sm">Needs attention</p>
             </div>
@@ -101,7 +194,6 @@ function InventoryList() {
         </div>
       </div>
 
-      {/* Inventory Table */}
       <div className="card">
         <div className="overflow-x-auto">
           <table className="w-full table-rounded">
@@ -150,9 +242,12 @@ function InventoryList() {
                         <TrendingUp size={14} />
                         <span>Stock In</span>
                       </button>
-                      <button className="flex items-center space-x-1 px-3 py-1 bg-gray-100 text-gray-700 rounded text-sm hover:bg-gray-200 transition-colors">
-                        <History size={14} />
-                        <span>History</span>
+                      <button
+                        onClick={(e) => handleDeleteItem(item.id, e)}
+                        className="flex items-center space-x-1 px-3 py-1 bg-red-100 text-red-700 rounded text-sm hover:bg-red-200 transition-colors"
+                      >
+                        <Trash2 size={14} />
+                        <span>Delete</span>
                       </button>
                     </div>
                   </td>
@@ -166,14 +261,13 @@ function InventoryList() {
               <Package size={48} className="mx-auto mb-4 text-gray-400" />
               <p className="text-gray-500 text-lg">No inventory items found</p>
               <p className="text-gray-400">
-                {searchTerm ? 'Try changing your search terms' : 'Start by adding stock to your inventory'}
+                {searchTerm ? 'Try changing your search terms' : 'Start by adding stock to your inventory or import from CSV'}
               </p>
             </div>
           )}
         </div>
       </div>
 
-      {/* Stock In Modal */}
       {showStockInModal && (
         <StockInModal
           item={selectedItem}
